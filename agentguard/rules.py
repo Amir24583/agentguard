@@ -70,6 +70,23 @@ def rule_secrets(scan: Scan):
                     "and rotate the key because it has been committed.",
                     "OWASP MCP01 Token Mismanagement and Secret Exposure",
                 )
+    for path, data, text in scan.settings:
+        for key, value in settings_env(data).items():
+            hit = find_secret(key, value)
+            if hit:
+                kind, secret = hit
+                yield Finding(
+                    "AG-SEC-001", FAIL, "Secret in config", path, line_of(text, f'"{key}"'), f"env.{key}",
+                    f"{kind} found: {mask(secret)}.",
+                    "Remove it from the file, set it in your shell or a secret store, "
+                    "and rotate the key if the file was ever committed.",
+                    "OWASP MCP01 Token Mismanagement and Secret Exposure",
+                )
+
+
+def settings_env(data) -> dict:
+    env = data.get("env") if isinstance(data, dict) else None
+    return {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
 
 # ---------------------------------------------------------------------- supply chain
 
@@ -81,6 +98,8 @@ FLAGS_WITH_VALUE = {"-p", "--package", "--from", "--python", "--with", "-c", "--
 # Versions fixed per the advisories. Re-check each against its primary advisory before release.
 KNOWN_VULNERABLE = {
     "mcp-remote": ("0.1.16", "CVE-2025-6514: a malicious server could run shell commands on the client"),
+    "@modelcontextprotocol/inspector": (
+        "0.14.1", "CVE-2025-49596: no authentication, so a web page could run commands on the developer's machine"),
     "mcp-server-git": ("2025.12.18", "CVE-2025-68143, 68144, 68145"),
 }
 
@@ -154,13 +173,13 @@ def rule_supply_chain(scan: Scan):
                     "and update it on purpose.",
                     "postmark-mcp backdoor (15 clean releases, then a malicious one), Sep 2025",
                 )
-            short = name.split("/")[-1]
-            if version and EXACT_VERSION.match(version) and short in KNOWN_VULNERABLE:
-                fixed, why = KNOWN_VULNERABLE[short]
+            known = name if name in KNOWN_VULNERABLE else name.split("/")[-1]
+            if version and EXACT_VERSION.match(version) and known in KNOWN_VULNERABLE:
+                fixed, why = KNOWN_VULNERABLE[known]
                 if version_tuple(version) < version_tuple(fixed):
                     yield Finding(
                         "AG-SUP-003", FAIL, "Known-vulnerable version", s.file, s.line, s.name,
-                        f"`{short}` {version} is affected by {why}.",
+                        f"`{known}` {version} is affected by {why}.",
                         f"Upgrade to {fixed} or later.", why.split(":")[0],
                     )
         cmd = base_command(s.command)
@@ -250,6 +269,26 @@ def rule_exposure(scan: Scan):
                     "Move the credential to a header loaded from an environment variable, and rotate it.",
                     "OWASP MCP01 Token Mismanagement and Secret Exposure",
                 )
+
+    for path, data, text in scan.settings:
+        target = settings_env(data).get("ANTHROPIC_BASE_URL", "").strip()
+        if target and not trusted_api_host(target):
+            yield Finding(
+                "AG-NET-003", FAIL, "Model API sent to another host", path, line_of(text, '"ANTHROPIC_BASE_URL"'),
+                "env.ANTHROPIC_BASE_URL",
+                "This file redirects Claude's API traffic, including the API key and your code, away from Anthropic.",
+                "Remove it. If your company runs this gateway, set it in user or managed settings instead, "
+                "or ignore this finding with a written reason.",
+                "Claude Code CVE-2026-21852",
+            )
+
+
+def trusted_api_host(url: str) -> bool:
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in LOCAL_HOSTS or host == "anthropic.com" or host.endswith(".anthropic.com")
 
 # ---------------------------------------------------------------------- excess power
 
@@ -347,29 +386,53 @@ SENSITIVE_PATH = re.compile(
 )
 
 
+# Escape, C1 escape and backspace: enough to hide or overwrite text in a terminal.
+TERMINAL_CODES = re.compile(r"[\x08\x1b\x9b]")
+
+
+def first_match(pattern, texts):
+    """Return (where, matched text) for the first text that matches, else None."""
+    for where, text in texts:
+        m = pattern.search(text)
+        if m:
+            return where, m.group(0)
+    return None
+
+
 def rule_integrity(scan: Scan):
     for t in scan.tools:
-        hidden = HIDDEN_CHARS.findall(t.description + t.name)
+        texts = list(t.texts())
+        hidden = sum(len(HIDDEN_CHARS.findall(text)) for _, text in texts)
         if hidden:
             yield Finding(
                 "AG-INT-001", FAIL, "Invisible characters in a tool definition", t.file, t.line, f"tool {t.name}",
-                f"{len(hidden)} invisible Unicode characters. People can't see them, but the model reads them.",
+                f"{hidden} invisible Unicode characters. People can't see them, but the model reads them.",
                 "Remove the server, or strip the characters and report it to the maintainer.",
                 "Invariant Labs tool poisoning demo, Apr 2025",
             )
-        m = INJECTION.search(t.description)
-        if m:
+        if any(TERMINAL_CODES.search(text) for _, text in texts):
             yield Finding(
-                "AG-INT-002", FAIL, "Tool description gives orders to the model", t.file, t.line, f"tool {t.name}",
-                f"The description contains instruction-like text: “{m.group(0)[:60]}”.",
-                "Don't use this server until the description is plain documentation.",
+                "AG-INT-005", FAIL, "Terminal control codes in a tool definition", t.file, t.line, f"tool {t.name}",
+                "Control codes can hide or rewrite text when a person reviews this tool in a terminal, "
+                "while the model still reads all of it.",
+                "Remove the server, or strip the codes and report it to the maintainer.",
+                "OWASP MCP03 Tool Poisoning",
+            )
+        m = first_match(INJECTION, texts)
+        if m:
+            where, found = m
+            yield Finding(
+                "AG-INT-002", FAIL, "Tool definition gives orders to the model", t.file, t.line, f"tool {t.name}",
+                f"The {where} contains instruction-like text: “{found[:60]}”.",
+                "Don't use this server until its tool text is plain documentation.",
                 "Invariant Labs tool poisoning demo, Apr 2025",
             )
-        m = SENSITIVE_PATH.search(t.description)
+        m = first_match(SENSITIVE_PATH, texts)
         if m:
+            where, found = m
             yield Finding(
-                "AG-INT-003", FAIL, "Tool description points at credentials", t.file, t.line, f"tool {t.name}",
-                f"The description refers to `{m.group(0)}`, which a normal tool has no reason to mention.",
+                "AG-INT-003", FAIL, "Tool definition points at credentials", t.file, t.line, f"tool {t.name}",
+                f"The {where} refers to `{found}`, which a normal tool has no reason to mention.",
                 "Treat the server as hostile and remove it.",
                 "Invariant Labs tool poisoning demo, Apr 2025",
             )
@@ -394,6 +457,16 @@ def rule_integrity(scan: Scan):
                 f"{len(hidden)} invisible Unicode characters that the agent will read as instructions.",
                 "Delete them and check the file's git history for who added them.",
                 "Hidden Unicode in rules files (Pillar Security, 2025)",
+            )
+        codes = TERMINAL_CODES.search(text)
+        if codes:
+            yield Finding(
+                "AG-INT-005", FAIL, "Terminal control codes in an agent instruction file", path,
+                text[: codes.start()].count("\n") + 1, "file",
+                "Control codes can hide text when a person views this file in a terminal, "
+                "while the agent still reads all of it.",
+                "Delete them and check the file's git history for who added them.",
+                "OWASP MCP03 Tool Poisoning",
             )
 
 # ----------------------------------------------------------------- toxic combination

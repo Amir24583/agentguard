@@ -38,11 +38,28 @@ class Server:
 
 @dataclass
 class Tool:
-    """One tool definition (name + description) from a tools manifest."""
+    """One tool definition from a tools manifest."""
     name: str
     description: str
     file: str
     line: int
+    input_schema: object = None
+
+    def texts(self):
+        """Yield (where, text) for every string the model reads, parameters included."""
+        yield "name", self.name
+        yield "description", self.description
+        stack = [("inputSchema", self.input_schema)]
+        while stack:
+            where, node = stack.pop()
+            if isinstance(node, str):
+                yield where, node
+            elif isinstance(node, dict):
+                for key, value in node.items():
+                    yield f"{where} key", str(key)
+                    stack.append((f"{where}.{key}", value))
+            elif isinstance(node, list):
+                stack.extend((f"{where}[{i}]", value) for i, value in enumerate(node))
 
 
 def mask(secret: str) -> str:

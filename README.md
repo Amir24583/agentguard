@@ -27,15 +27,16 @@ Exit codes: `0` clean, `1` findings that block, `2` scanner or input error (neve
 
 | ID | Level | Catches |
 | --- | --- | --- |
-| AG-SEC-001 | FAIL | API keys and tokens in env, args, headers or URLs (always masked in output) |
+| AG-SEC-001 | FAIL | API keys and tokens in env, args, headers or URLs, and in the `env` block of Claude settings (always masked in output) |
 | AG-SEC-002 | FAIL | Username or password inside a server URL |
 | AG-SUP-001 | FAIL | `npx` / `uvx` package with no exact version |
 | AG-SUP-002 | WARN | Docker image not pinned by digest |
-| AG-SUP-003 | FAIL | Known-vulnerable versions (mcp-remote < 0.1.16, mcp-server-git < 2025.12.18) |
+| AG-SUP-003 | FAIL | Known-vulnerable versions (mcp-remote < 0.1.16, mcp-server-git < 2025.12.18, MCP Inspector < 0.14.1) |
 | AG-SUP-004 | WARN | Package fetched from a URL or git ref |
 | AG-SUP-005 | FAIL | `curl ... \| sh` in a launch command |
 | AG-NET-001 | FAIL | Server bound to 0.0.0.0 |
 | AG-NET-002 | FAIL | Plain http:// to a remote server |
+| AG-NET-003 | FAIL | Claude settings that send model API traffic to a host other than Anthropic or localhost |
 | AG-PWR-001 | WARN | Whole-disk or home-folder access |
 | AG-PWR-002 | WARN | Blanket auto-approve of a server's tools |
 | AG-PWR-003 | FAIL | Permission prompts disabled |
@@ -43,10 +44,12 @@ Exit codes: `0` clean, `1` findings that block, `2` scanner or input error (neve
 | AG-PWR-005 | WARN | Every project MCP server trusted automatically |
 | AG-PWR-006 | FAIL | Hook that downloads and runs a script |
 | AG-INT-001 | FAIL | Invisible Unicode in tool definitions or instruction files |
-| AG-INT-002 | FAIL | Tool description that gives orders to the model |
-| AG-INT-003 | FAIL | Tool description that points at credentials |
+| AG-INT-002 | FAIL | Tool description or parameter that gives orders to the model |
+| AG-INT-003 | FAIL | Tool description or parameter that points at credentials |
 | AG-INT-004 | WARN | Same tool name defined by two servers |
+| AG-INT-005 | FAIL | Terminal control codes in tool definitions or instruction files |
 | AG-LCK-001 to 004 | FAIL | A server or tool that was added or changed since `agentguard lock` |
+| AG-LCK-005 | WARN | Lockfile from an older version that does not cover tool parameters |
 | AG-TOX-001 | WARN | Private data + untrusted input + a way out in one agent (name-based guess) |
 
 ## Ignoring a finding
@@ -61,7 +64,7 @@ findings still show in the report.
 ## The lockfile
 
 `agentguard lock` writes `agentguard.lock`, a fingerprint of every server's launch command
-and every tool description. Commit it. From then on a scan fails when a server or tool is
+and every tool's description and parameters. Commit it. From then on a scan fails when a server or tool is
 added or changed, until someone reviews the change and runs `agentguard lock` again. Env
 and header values are never stored, only their names.
 
@@ -74,8 +77,8 @@ server that behaves differently from what it declares.
 ## Not built yet
 
 GitHub Action wrapper, MCP server source scanning, CI workflow scanning, package age and
-typosquat lookups. The known-vulnerable list has two entries and needs checking against
-the primary advisories.
+typosquat lookups. The known-vulnerable list has three entries, and the two older ones still need
+checking against the primary advisories.
 
 ## Reporting a security problem
 
