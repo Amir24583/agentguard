@@ -107,6 +107,7 @@ def parse_tool_manifest(path: str, text: str, data, scan: Scan) -> None:
             scan.tools.append(Tool(
                 name=name, description=str(tool.get("description") or ""),
                 file=path, line=line_of(text, f'"{name}"'),
+                input_schema=tool.get("inputSchema", tool.get("input_schema")),
             ))
 
 

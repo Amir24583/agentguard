@@ -50,6 +50,11 @@ def color(text: str, code: str, on: bool) -> str:
     return f"\033[{code}m{text}\033[0m" if on else text
 
 
+def plain(text: str) -> str:
+    """Show control characters as text, so scanned content can't drive the reader's terminal."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in text)
+
+
 def render_text(findings, ignored, scan, root, use_color) -> str:
     out = []
     if not scan.files:
@@ -58,16 +63,16 @@ def render_text(findings, ignored, scan, root, use_color) -> str:
         tag = color(f.severity, "1;31" if f.severity == FAIL else "1;33", use_color)
         rel = os.path.relpath(f.file, root if os.path.isdir(root) else os.path.dirname(root) or ".")
         out.append(f"{tag}  {f.rule}  {f.title}")
-        out.append(f"      {rel}:{f.line}  ({f.where})")
-        out.append(f"      {f.message}")
-        out.append(f"      Fix: {f.fix}")
+        out.append(f"      {plain(rel)}:{f.line}  ({plain(f.where)})")
+        out.append(f"      {plain(f.message)}")
+        out.append(f"      Fix: {plain(f.fix)}")
         out.append("")
     for f, e in ignored:
-        out.append(f"IGNORED  {f.rule}  {f.where}  reason: {e['reason']}")
+        out.append(f"IGNORED  {f.rule}  {plain(f.where)}  reason: {e['reason']}")
     fails = sum(f.severity == FAIL for f in findings)
     warns = sum(f.severity == WARN for f in findings)
     for err in scan.errors:
-        out.append(f"ERROR  {err}")
+        out.append(f"ERROR  {plain(err)}")
     out.append(f"{len(scan.files)} files scanned · {fails} failed · {warns} warnings"
                + (f" · {len(ignored)} ignored" if ignored else ""))
     out.append(DISCLAIMER)
